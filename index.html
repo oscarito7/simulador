@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Simulador de Tiro Parabólico Avanzado</title>
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+
+<style>
+.ecuaciones{
+    font-size: 17px;
+    color: black;
+    font-weight: bold;
+}
+.btn-excel {
+  background-color: #00ff15;
+  color: white;
+  padding: 10px 20px;
+  border: none;
+  border-radius: 10px;
+}
+.btn-pdf {
+  background-color: #ffd000;
+  color: white;
+  padding: 10px 20px;
+  border: none;
+  border-radius: 10px;
+}
+.btn-principal {
+  background-color: #007bff;
+  color: white;
+  padding: 10px 20px;
+  border: none;
+  border-radius: 10px;
+}
+.btn-segundo {
+  background-color: yellow;
+  color: white;
+  padding: 10px 20px;
+  border: none;
+  border-radius: 35px;
+}
+.btn-tercero {
+  background-color: red;
+  color: white;
+  padding: 10px 20px;
+  border: none;
+  border-radius: 75px;
+}
+
+body{font-family:Arial;margin:20px;background:#f4f4f4}
+h1{text-align:center}
+.container{display:grid;grid-template-columns:330px 1fr;gap:20px}
+.panel,.card{background:#fff;padding:15px;border-radius:10px;box-shadow:0 2px 8px rgba(0,0,0,.15)}
+label{display:block;margin-top:10px}
+input,select,button{width:100%;padding:8px;margin-top:5px}
+button{cursor:pointer}
+#simCanvas{border:3px solid #c9c9c9;background:#def1f5}
+.charts{display:grid;grid-template-columns:1fr 1fr;gap:20px;margin-top:20px}
+@media(max-width:900px){.container,.charts{grid-template-columns:1fr}}
+
+</style>
+</head>
+<body>
+
+<h1>Simulador de Tiro Parabólico Avanzado</h1>
+
+<div class="container">
+<div class="panel">
+
+<label>Velocidad Inicial (m/s)</label>
+<input type="number" id="velocidad" value="50">
+
+<label>Ángulo (°)</label>
+<input type="number" id="angulo" value="45">
+
+<label>Altura Inicial (m)</label>
+<input type="number" id="altura" value="10">
+
+<label>Masa (kg)</label>
+<input type="number" id="masa" value="1" step="0.1">
+
+<label>Coeficiente Resistencia Aire</label>
+<input type="number" id="drag" value="0.02" step="0.01">
+
+<h2>Planeta</h2>
+<select id="gravedad">
+<option value="9.81">Tierra</option>
+<option value="1.62">Luna</option>
+<option value="3.71">Marte</option>
+</select>
+
+<button onclick="iniciar()" class="btn-principal">Iniciar</button>
+<button onclick="pausar()" class="btn-segundo">Pausar</button>
+<button onclick="reiniciar()" class="btn-tercero" >Reiniciar</button>
+<button onclick="exportarExcel()" class="btn-excel">Exportar Excel</button>
+<button onclick="exportarPDF()" class="btn-pdf">Exportar PDF</button>
+
+<hr>
+
+<p><b>Tiempo de vuelo:</b> <span id="tv">-</span></p>
+<p><b>Alcance:</b> <span id="alcance">-</span></p>
+<p><b>Altura máxima:</b> <span id="hmax">-</span></p>
+<p><b>Velocidad actual:</b> <span id="vactual">-</span></p>
+<p><b>Energía cinética:</b> <span id="ec">-</span></p>
+<p><b>Energía potencial:</b> <span id="ep">-</span></p>
+
+
+
+</div>
+
+<div class="card">
+<canvas id="simCanvas" width="1200" height="500">
+ 
+</canvas>
+</div>
+</div>
+ 
+<div class="charts">
+<div class="card">
+<canvas id="velChart"></canvas>
+</div>
+<div class="card">
+<canvas id="altChart"></canvas>
+</div>
+</div>
+
+<script>
+const canvas=document.getElementById("simCanvas");
+const ctx=canvas.getContext("2d");
+
+let animacion;
+let tiempo=0;
+let datos={};
+let historial=[];
+
+const velChart=new Chart(document.getElementById("velChart"),{
+type:"line",
+data:{labels:[],datasets:[{label:"Velocidad (m/s)",data:[]}]}
+});
+
+const altChart=new Chart(document.getElementById("altChart"),{
+type:"line",
+data:{labels:[],datasets:[{label:"Altura (m)",data:[]}]}
+});
+
+function preparar(){
+
+const v0=parseFloat(document.getElementById("velocidad").value);
+const ang=parseFloat(document.getElementById("angulo").value)*Math.PI/180;
+const h0=parseFloat(document.getElementById("altura").value);
+const masa=parseFloat(document.getElementById("masa").value);
+const drag=parseFloat(document.getElementById("drag").value);
+const g=parseFloat(document.getElementById("gravedad").value);
+
+const vx=v0*Math.cos(ang);
+const vy=v0*Math.sin(ang);
+
+const tv=(vy+Math.sqrt(vy*vy+2*g*h0))/g;
+const alcance=vx*tv;
+const hmax=h0+(vy*vy)/(2*g);
+
+datos={v0,ang,h0,masa,drag,g,vx,vy,tv,alcance,hmax};
+
+document.getElementById("tv").innerText=tv.toFixed(2)+" s";
+document.getElementById("alcance").innerText=alcance.toFixed(2)+" m";
+document.getElementById("hmax").innerText=hmax.toFixed(2)+" m";
+}
+
+function dibujar(t){
+
+ctx.clearRect(0,0,canvas.width,canvas.height);
+
+const margen=40;
+const escala=Math.min(
+(canvas.width-80)/Math.max(datos.alcance,1),
+(canvas.height-80)/Math.max(datos.hmax,1)
+);
+
+ctx.beginPath();
+
+for(let tt=0;tt<=t;tt+=0.05){
+
+let x=datos.vx*tt;
+let y=datos.h0+datos.vy*tt-0.5*datos.g*tt*tt;
+
+let px=margen+x*escala;
+let py=canvas.height-margen-y*escala;
+
+if(tt===0) ctx.moveTo(px,py);
+else ctx.lineTo(px,py);
+}
+
+ctx.strokeStyle="red";
+ctx.stroke();
+
+let x=datos.vx*t;
+let y=datos.h0+datos.vy*t-0.5*datos.g*t*t;
+
+let px=margen+x*escala;
+let py=canvas.height-margen-y*escala;
+
+ctx.beginPath();
+ctx.arc(px,py,10,0,Math.PI*2);
+ctx.fillStyle="blue";
+ctx.fill();
+
+const vxA=datos.vx*Math.exp(-datos.drag*t);
+const vyA=(datos.vy-datos.g*t)*Math.exp(-datos.drag*t);
+
+ctx.beginPath();
+ctx.moveTo(px,py);
+ctx.lineTo(px+vxA*2,py-vyA*2);
+ctx.strokeStyle="green";
+ctx.stroke();
+
+const velocidad=Math.sqrt(vxA*vxA+vyA*vyA);
+const ec=0.5*datos.masa*velocidad*velocidad;
+const ep=Math.max(0,datos.masa*datos.g*y);
+
+document.getElementById("vactual").innerText=velocidad.toFixed(2)+" m/s";
+document.getElementById("ec").innerText=ec.toFixed(2)+" J";
+document.getElementById("ep").innerText=ep.toFixed(2)+" J";
+
+return {velocidad,altura:y,ec,ep};
+}
+
+function frame(){
+
+tiempo+=0.03;
+
+if(tiempo>datos.tv){
+cancelAnimationFrame(animacion);
+return;
+}
+
+const r=dibujar(tiempo);
+
+historial.push({
+tiempo:tiempo.toFixed(2),
+altura:r.altura.toFixed(2),
+velocidad:r.velocidad.toFixed(2),
+energia_cinetica:r.ec.toFixed(2),
+energia_potencial:r.ep.toFixed(2)
+});
+
+velChart.data.labels.push(tiempo.toFixed(2));
+velChart.data.datasets[0].data.push(r.velocidad.toFixed(2));
+velChart.update();
+
+altChart.data.labels.push(tiempo.toFixed(2));
+altChart.data.datasets[0].data.push(r.altura.toFixed(2));
+altChart.update();
+
+animacion=requestAnimationFrame(frame);
+}
+
+function iniciar(){
+cancelAnimationFrame(animacion);
+
+historial=[];
+tiempo=0;
+
+velChart.data.labels=[];
+velChart.data.datasets[0].data=[];
+altChart.data.labels=[];
+altChart.data.datasets[0].data=[];
+velChart.update();
+altChart.update();
+
+preparar();
+frame();
+}
+
+function pausar(){
+cancelAnimationFrame(animacion);
+}
+
+function reiniciar(){
+cancelAnimationFrame(animacion);
+ctx.clearRect(0,0,canvas.width,canvas.height);
+tiempo=0;
+}
+
+function exportarExcel(){
+
+const ws=XLSX.utils.json_to_sheet(historial);
+const wb=XLSX.utils.book_new();
+
+XLSX.utils.book_append_sheet(wb,ws,"Simulacion");
+
+XLSX.writeFile(wb,"Simulacion_Tiro_Parabolico.xlsx");
+}
+
+async function exportarPDF(){
+
+const {jsPDF}=window.jspdf;
+
+const pdf=new jsPDF();
+
+pdf.setFontSize(18);
+pdf.text("Reporte de Simulacion",20,20);
+
+pdf.setFontSize(12);
+pdf.text("Tiempo de vuelo: "+document.getElementById("tv").innerText,20,40);
+pdf.text("Alcance: "+document.getElementById("alcance").innerText,20,50);
+pdf.text("Altura maxima: "+document.getElementById("hmax").innerText,20,60);
+pdf.text("Energia cinetica: "+document.getElementById("ec").innerText,20,70);
+pdf.text("Energia potencial: "+document.getElementById("ep").innerText,20,80);
+
+pdf.save("Reporte_Simulacion.pdf");
+}
+</script>
+
+</body>
+</html>
